@@ -54,7 +54,9 @@ from dotenv import load_dotenv
 from pyPreservica import *
 
 # Load configuration from environment variables
-load_dotenv()
+# override=True: some systems set USERNAME/SERVER/etc. at the OS level,
+# which would otherwise silently take precedence over the .env file.
+load_dotenv(override=True)
 USERNAME = os.getenv('USERNAME')
 PASSWORD = os.getenv('PASSWORD')
 TENANT = os.getenv('TENANT')

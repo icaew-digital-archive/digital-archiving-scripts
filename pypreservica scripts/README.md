@@ -28,6 +28,8 @@ c_add_metadata_from_csv.py  → write new metadata from CSV
 d_update_xip_from_csv.py    → update titles / descriptions / security tags
 ```
 
+`e_replace_metadata_from_csv.py` does the job of `b` + `c` in one pass, asset by asset, without clearing everything first.
+
 ---
 
 ## `a_get_metadata.py`
@@ -89,6 +91,58 @@ Required columns: `assetId`, `entity.title`, `entity.description`, `asset.securi
 ```bash
 python d_update_xip_from_csv.py --csv-file <file.csv>
 ```
+
+---
+
+## `e_replace_metadata_from_csv.py`
+
+Replace Dublin Core and ICAEW metadata from a CSV, one asset at a time: a gentler alternative to running `b_delete_metadata.py` over everything and then `c_add_metadata_from_csv.py`. Same CSV format as `c_add_metadata_from_csv.py`; an `entity.entity_type` column is used if present.
+
+For each asset and each schema:
+
+| Preservica has | What happens |
+|---|---|
+| no fragment | added |
+| one fragment with the same values | left alone (nothing written) |
+| one fragment with different values | updated in place |
+| two or more fragments | extra copies removed, the one left updated |
+| an unreadable fragment | deleted and added again, for that asset only |
+
+Safety rules: a schema is only touched if the CSV has columns for it (`dc:` or `icaew:`); a row with no values for a schema leaves it alone; only the first row for each `assetId` is used.
+
+```bash
+python e_replace_metadata_from_csv.py --csv-file <file.csv> --dry-run   # report only
+python e_replace_metadata_from_csv.py --csv-file <file.csv>
+```
+
+| Argument | Description |
+|---|---|
+| `--csv-file` | CSV with an `assetId` column and `dc:` / `icaew:` columns |
+| `--only` | `dc` or `icaew`: replace just that schema |
+| `--dry-run` | Read from Preservica and log what would change, without writing |
+| `--start-at` | Row number to resume from after an interruption |
+| `--ids-file` | Only process the asset IDs listed in this file, e.g. the `*_failed.txt` a previous run wrote |
+| `--log-dir` | Where to write the log (every action is logged) |
+| `--yes` | Skip the confirmation prompt |
+
+---
+
+## `set_security_tag_from_access.py`
+
+Set security tags on assets/folders under a folder to match their `icaew:Access` metadata value (e.g. `icaew:Access` = "closed" → security tag `closed`). If the field is missing, empty, or doesn't match one of the tenant's security tags (e.g. a typo), the entity defaults to the `open` tag. Only entities whose current tag differs from the mapped value are updated.
+
+```bash
+python set_security_tag_from_access.py \
+    --preservica-folder-ref <ID> \
+    [--entity-type {assets,folders,both}] [--dry-run] [--yes]
+```
+
+| Argument | Description |
+|---|---|
+| `--preservica-folder-ref` | Preservica folder reference. Enter "root" for the root folder (required) |
+| `--entity-type` | Type of entities to process (default: `assets`) |
+| `--dry-run` | Report what would change without updating anything |
+| `--yes` | Skip the confirmation prompt |
 
 ---
 
