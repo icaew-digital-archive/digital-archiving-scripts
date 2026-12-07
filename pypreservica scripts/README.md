@@ -129,20 +129,56 @@ python e_replace_metadata_from_csv.py --csv-file <file.csv>
 
 ## `set_security_tag_from_access.py`
 
-Set security tags on assets/folders under a folder to match their `icaew:Access` metadata value (e.g. `icaew:Access` = "closed" → security tag `closed`). If the field is missing, empty, or doesn't match one of the tenant's security tags (e.g. a typo), the entity defaults to the `open` tag. Only entities whose current tag differs from the mapped value are updated.
+Set security tags on assets/folders under a folder to match their `icaew:Access` metadata value (e.g. `icaew:Access` = "closed" → security tag `closed`). Only entities whose current tag differs from the mapped value are updated.
+
+Entities whose `icaew:Access` is missing, empty, or doesn't match one of the tenant's security tags (e.g. a typo, or "staff") are **never changed**: they are listed on screen, in the log, and in `security_tag_not_set_<timestamp>.csv`, so the value can be added or corrected. Run with `--dry-run` first to see both lists.
 
 ```bash
 python set_security_tag_from_access.py \
     --preservica-folder-ref <ID> \
-    [--entity-type {assets,folders,both}] [--dry-run] [--yes]
+    [--entity-type {assets,folders,both}] [--exclude-folders <ID> ...] [--dry-run] [--yes] [--pause SECONDS] [--full-walk]
 ```
 
 | Argument | Description |
 |---|---|
 | `--preservica-folder-ref` | Preservica folder reference. Enter "root" for the root folder (required) |
 | `--entity-type` | Type of entities to process (default: `assets`) |
+| `--exclude-folders` | Folder references to skip, with everything inside them (never read or changed) |
 | `--dry-run` | Report what would change without updating anything |
 | `--yes` | Skip the confirmation prompt |
+| `--pause` | Seconds to wait after each Preservica request (default: `0.25`) |
+| `--full-walk` | Read every entity one by one instead of using the search index (much slower; for when search is unavailable) |
+
+The script finds entities with Preservica's search index, which returns the security tag and `icaew:Access` of 1,000 entities per request: the whole archive (Admin excluded) takes a few minutes and about 20 requests, instead of most of a day and over 100,000 requests. Only entities that seem to need a change, or have a missing or unrecognised value, are then read directly, so changes and reports always use live values. The starting folder itself is included.
+
+To stay gentle on Preservica (whose firewall once blocked our droplet), it waits `--pause` seconds between requests, and stops if 20 requests fail in a row (for example because access is blocked).
+
+### Running it weekly on a droplet
+
+```bash
+./deploy_security_tags.sh root@DROPLET_IP                    # Sundays 02:00 UTC, excluding Admin
+./deploy_security_tags.sh root@DROPLET_IP "0 2 * * 6"        # or a custom cron schedule
+./deploy_security_tags.sh root@DROPLET_IP "0 2 * * 0" "REF1 REF2"   # or different folders to exclude
+```
+
+Copies the script and the local `.env` (owner-only permissions) to `~/security-tags/`, installs pyPreservica in a venv, and adds a cron job that runs it across the whole archive (assets and folders) and applies the changes. Safe to re-run after any change; it never duplicates the cron entry or touches other cron jobs.
+
+Before the first scheduled run, do a dry run and read the table:
+
+```bash
+ssh root@DROPLET_IP 'cd ~/security-tags && venv/bin/python set_security_tag_from_access.py --preservica-folder-ref root --entity-type both --exclude-folders 871eb1fb-e562-4c68-95fa-a04228ba74d0 --dry-run'
+```
+
+On the droplet: `cron.log` (each run's output), `security_tag_update_log.txt` (every change), and `security_tag_not_set_<timestamp>.csv` (items left unchanged because `icaew:Access` is missing or unrecognised).
+
+Cron runs `security_tags_emailer.py`, which runs the script and then emails the list of items with a missing or unrecognised `icaew:Access` (full list attached as CSV), or a short all-clear, or a failure notice. It sends through the Gmail API with the sitemap tools' `gmail_token.json`. Its settings live only on the droplet, in `~/security-tags/email.env`:
+
+```
+EMAIL_FROM=<the Gmail account the token was authorised for>
+EMAIL_TO=<recipient>
+EMAIL_CC=<optional, comma-separated>
+GMAIL_TOKEN=/root/sitemap-monitor/gmail_token.json
+```
 
 ---
 

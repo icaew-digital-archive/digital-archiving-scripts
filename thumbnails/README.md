@@ -16,7 +16,7 @@ https://community.preservica.com/ideas/distinct-folder-thumbnails-in-portal-2841
 
 ## How it works
 
-The script walks the Preservica folder hierarchy from the root level by default, and for each folder it hasn't processed before:
+The script finds every folder (from the root by default) with Preservica's search index, which lists about 1,000 folders per request, so the whole repository takes a few seconds and a handful of requests. For each folder it hasn't processed before, it:
 
 1. Removes the existing thumbnail
 2. Waits 30 seconds (to allow the API to process the removal)
@@ -24,6 +24,8 @@ The script walks the Preservica folder hierarchy from the root level by default,
 4. Records the folder reference in `processed_folders.txt`
 
 On subsequent runs, already-processed folders are skipped. Any new folders added to Preservica since the last run will be picked up and updated automatically.
+
+If 10 folders fail in a row (for example because Preservica is refusing access), the run stops rather than trying every remaining folder.
 
 ## Prerequisites
 
@@ -52,6 +54,9 @@ python3 thumbnail_refresh.py --folder root
 # Dry run - shows what would be processed without making any changes
 python3 thumbnail_refresh.py --dry-run
 
+# Find folders by listing every folder's contents instead of searching (slow; if search is unavailable)
+python3 thumbnail_refresh.py --full-walk
+
 # Use a custom thumbnail image
 python3 thumbnail_refresh.py --thumbnail /path/to/image.png
 
@@ -72,10 +77,10 @@ crontab -e
 Then add the following line:
 
 ```
-0 3 * * 6 cd "/path/to/digital-archiving-scripts/thumbnails" && python3 thumbnail_refresh.py >> thumbnail_refresh.log 2>&1
+0 2 * * 6 cd "/path/to/digital-archiving-scripts/thumbnails" && python3 thumbnail_refresh.py >> thumbnail_refresh.log 2>&1
 ```
 
-This runs every Saturday at 3am. Replace `/path/to/digital-archiving-scripts/thumbnails` with the actual path to the script on your server.
+This runs every Saturday at 2am. Replace `/path/to/digital-archiving-scripts/thumbnails` with the actual path to the script on your server.
 
 The `>> thumbnail_refresh.log 2>&1` part saves all output to a log file so you can check what happened after each run.
 
