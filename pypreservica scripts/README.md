@@ -201,6 +201,37 @@ GMAIL_TOKEN=/root/sitemap-monitor/gmail_token.json
 
 ---
 
+## `metadata_quality_report.py`
+
+Emails a metadata quality report with charts and a spreadsheet. It reads every entity from Preservica's search index (about 60 requests for the whole repository, a few minutes; see `a_get_metadata.py --quick`) and runs rule-based checks, with no AI involved.
+
+```bash
+python metadata_quality_report.py --exclude-folders 871eb1fb-e562-4c68-95fa-a04228ba74d0
+```
+
+| Argument | Description |
+|---|---|
+| `--exclude-folders` | Folder references to leave out, with everything inside them |
+| `--out-dir` | Where to save the spreadsheet, charts and HTML (default: `reports/`) |
+| `--no-email` | Save the report without emailing it |
+| `--no-history` | Don't record the run, so the next report still compares with the last real one (for test runs) |
+
+**Checks**
+
+| Group | Check |
+|---|---|
+| Likely errors | Missing `icaew:Access` (assets and folders); more than one `icaew:Access`; Access that isn't a security tag; security tag different from Access; Preservica title and `dc:title` with different words; stray spaces in a title; `dc:type` and `dc:format` that disagree; assets with no Dublin Core |
+| Gaps | Assets with Dublin Core but no `dc:title`, `dc:date`, `dc:type`, `dc:description`, `dc:subject` or `dc:creator`; no `icaew:ContentType` (or "No content type") |
+| For review | `icaew:QA` is AI with no reviewer initials; no `icaew:QA` |
+
+**The email** has a QA progress bar; a table of every check's count with the change since the last report; charts (likely errors, missing fields by top-level area, content types, assets by decade, security tags, and a trend once there are two reports); and the likely-error items (up to 40 per check, newly flagged ones marked NEW). The attached spreadsheet has a summary tab and one tab per check listing every item.
+
+Each run saves its counts to `report_history.csv` and the flagged items to `report_last.json` next to the script, for the changes and the trend.
+
+Like `security_tags_emailer.py`, it needs `.env` (Preservica) and `email.env` (`EMAIL_FROM`, `EMAIL_TO`, optional `EMAIL_CC` and `GMAIL_TOKEN`) next to the script, and `matplotlib` and `openpyxl` as well as `pyPreservica`, `python-dotenv` and `requests`. On the droplet it lives in `~/metadata-report` with its own venv.
+
+---
+
 ## `download_preservica_assets.py`
 
 Download assets from Preservica with fixity verification.
