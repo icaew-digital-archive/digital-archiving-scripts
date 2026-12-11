@@ -40,7 +40,7 @@ Export metadata, checksums, and file format information from Preservica to a CSV
 python a_get_metadata.py \
     (--preservica-folder-ref <ID> | --references-file <file.txt>) \
     --metadata-csv output.csv \
-    [options]
+    [--quick] [options]
 ```
 
 | Argument | Description |
@@ -53,6 +53,25 @@ python a_get_metadata.py \
 | `--exclude-folders` | Folder references to exclude |
 | `--entity-type` | Filter by `assets`, `folders`, or `both` (default: `both`) |
 | `--all-generations` | Include all asset generations (default: first generation only) |
+| `--quick` | Metadata only, from Preservica's search index: minutes instead of hours (see below) |
+
+### Quick mode (`--quick`)
+
+Reads Preservica's search index, 1,000 entities per request, instead of reading each entity: the 1,696-asset StreamAMG admin folder takes about 12 seconds instead of about 40 minutes. The CSV has one row per entity: `assetId`, `entity.entity_type`, `asset.security_tag`, `entity.title`, `entity.description`, `preservica_path`, then the `dc:` and `icaew:` fields found.
+
+Use it for checks and reports (e.g. counting QA sign-offs), **not** for editing and re-importing with `e_replace_metadata_from_csv.py`, because the index:
+
+- has no checksums or file details (filename, size, extension, generations)
+- has no `dc:rights` (not in the tenant's Dublin Core index definition)
+- stores `dc:date` as a date, so a year-only date such as `2024` comes back as `2024-01-01`
+- merges duplicate DC fragments, so they can't be spotted
+- can lag a few minutes behind recent edits
+
+`--references-file` isn't supported in quick mode; `--exclude-folders` and `--entity-type` are.
+
+```bash
+python a_get_metadata.py --preservica-folder-ref root --exclude-folders 871eb1fb-e562-4c68-95fa-a04228ba74d0 --metadata-csv quick.csv --quick
+```
 
 ---
 

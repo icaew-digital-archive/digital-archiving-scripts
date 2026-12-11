@@ -28,6 +28,21 @@ Options:
     --exclude-folders            List of folder references to exclude from processing. These folders and their children will be skipped.
     --entity-type                Type of entities to include in output (choices: assets, folders, both) [default: both]
     --all-generations            Extract metadata from all generations, including derived files. By default, only the original submitted file (first generation) is processed.
+    --quick                      Metadata only, from Preservica's search index: minutes instead of hours (see QUICK MODE below)
+
+QUICK MODE (--quick):
+    Reads Preservica's search index (1,000 entities per request) instead of each entity,
+    so a large folder takes minutes, not hours. Use it for checks and reports, NOT for
+    editing and re-importing with e_replace_metadata_from_csv.py, because the index:
+      - has no checksums or file details (filename, size, extension, generations)
+      - has no dc:rights (not in the tenant's Dublin Core index definition)
+      - stores dc:date as a date: "1990" comes back as 1990-01-01, and a value that
+        isn't a valid date may be missing
+      - merges duplicate DC fragments, so they can't be spotted
+      - can lag a few minutes behind recent edits
+    Columns: assetId, entity.entity_type, asset.security_tag, entity.title,
+    entity.description, preservica_path, then the dc: and icaew: fields found.
+    --references-file is not supported in quick mode.
 
 Output CSV Columns:
     ALL algorithm mode:
@@ -56,11 +71,13 @@ import argparse
 import csv
 import os
 import time
+import json
+import datetime
 import xml.etree.ElementTree as ET
 from collections import defaultdict, Counter
 import logging
 from dotenv import load_dotenv
-from pyPreservica import EntityAPI
+from pyPreservica import ContentAPI, EntityAPI
 
 log_file = "errors.log"
 logging.basicConfig(
@@ -127,6 +144,8 @@ def parse_arguments():
                         help='Type of entities to include [default: both]')
     parser.add_argument('--all-generations', action='store_true',
                         help='Extract metadata from all generations (default: first generation only)')
+    parser.add_argument('--quick', action='store_true',
+                        help="Metadata only, from Preservica's search index (fast; not for re-import)")
     args = parser.parse_args()
     args.original_only = not args.all_generations
     if args.preservica_folder_ref == 'root':
@@ -369,12 +388,151 @@ def get_all_descendants_with_logging(client, folder_ref, exclude_folders=None):
     return filtered
 
 
+# ── Quick mode: metadata from the search index ────────────────────────────────
+
+QUICK_PAGE_SIZE = 1000
+QUICK_PAUSE = 0.25  # seconds between search requests
+QUICK_DC = ['title', 'creator', 'subject', 'description', 'publisher', 'contributor', 'date',
+            'type', 'format', 'identifier', 'source', 'language', 'relation', 'coverage']
+QUICK_ICAEW = ['ContentType', 'InternalReference', 'Notes', 'QA', 'Access', 'CompleteCollection']
+QUICK_TYPES = {'IO': 'EntityType.ASSET', 'SO': 'EntityType.FOLDER'}
+
+
+def quick_search(content, fields, metadata):
+    """Yield (document type, reference, {field: value}) for every search hit, 1,000 per request."""
+    query = json.dumps({"q": "*", "fields": fields,
+                        "sort": [{"sortFields": ["xip.created"], "sortOrder": "asc"}]})
+    start, total, seen = 0, None, set()
+    while total is None or start < total:
+        time.sleep(QUICK_PAUSE)
+        response = content.session.post(
+            f'{content.protocol}://{content.server}/api/content/search',
+            data={'start': str(start), 'max': str(QUICK_PAGE_SIZE), 'metadata': metadata, 'q': query},
+            headers={'Content-Type': 'application/x-www-form-urlencoded', 'Preservica-Access-Token': content.token},
+            timeout=120)
+        if response.status_code == 401:
+            content.token = content.__token__()
+            continue
+        if response.status_code != 200:
+            raise RuntimeError(f"Search failed (HTTP {response.status_code}): {response.text[:200]}")
+        value = response.json()['value']
+        total = int(value['totalHits'])
+        if not value['objectIds']:
+            break
+        for object_id, values in zip(value['objectIds'], value['metadata']):
+            doc_type, ref = object_id.split('|', 1)
+            if ref not in seen:
+                seen.add(ref)
+                yield doc_type.split(':')[-1], ref, {v['name']: v.get('value') for v in values}
+        start += len(value['objectIds'])
+        print(f"  Searched {min(start, total)}/{total} entities...", end='\r', flush=True)
+    print()
+    if total is not None and len(seen) < total:
+        logging.warning(f"The search reported {total} entities but returned {len(seen)}")
+
+
+def quick_values(value, field):
+    """Index values as a list of strings (dates converted back to YYYY-MM-DD)."""
+    if value is None:
+        return []
+    values = value if isinstance(value, list) else [value]
+    out = []
+    for v in values:
+        if field == 'dc:date' and isinstance(v, (int, float)):
+            v = datetime.datetime.fromtimestamp(v / 1000, datetime.timezone.utc).strftime('%Y-%m-%d')
+        if v is not None and str(v).strip():
+            out.append(str(v))
+    return out
+
+
+def quick_export(args, username, password, tenant, server):
+    content = ContentAPI(username=username, password=password, tenant=tenant, server=server)
+    start_ref = args.preservica_folder_ref
+    exclude = set(args.exclude_folders or [])
+
+    print(f"\n{'='*70}")
+    print("QUICK MODE: metadata from Preservica's search index")
+    print("No checksums or file details; no dc:rights; dates normalised to YYYY-MM-DD.")
+    print("For checks and reports only: do NOT edit and re-import this CSV with the e script.")
+    print(f"{'='*70}")
+
+    # Every folder's title, to build the Preservica paths (a few requests for the whole repository)
+    print("Reading folder titles...")
+    folder_titles = {ref: (m.get('xip.title') or ref) for _, ref, m in quick_search(
+        content, [{"name": "xip.document_type", "values": ["SO"]}], ['xip.title'])}
+    folder_titles = {r: (t[0] if isinstance(t, list) and t else t) for r, t in folder_titles.items()}
+
+    print(f"Reading metadata for everything under {start_ref or 'the repository root'}...")
+    fields = [{"name": "xip.parent_hierarchy", "values": [start_ref]}] if start_ref else []
+    metadata = (['xip.title', 'xip.description', 'xip.security_descriptor', 'xip.parent_hierarchy']
+                + [f'oai_dc.{f}' for f in QUICK_DC] + [f'icaew.{f}' for f in QUICK_ICAEW])
+    rows = []
+    for doc_type, ref, m in quick_search(content, fields, metadata):
+        if doc_type not in QUICK_TYPES or ref == start_ref:
+            continue  # like the normal mode, the starting folder itself is not listed
+        entity_type = QUICK_TYPES[doc_type]
+        if args.entity_type == 'assets' and doc_type != 'IO':
+            continue
+        if args.entity_type == 'folders' and doc_type != 'SO':
+            continue
+        # parent_hierarchy: the entity itself, then its parent, ... up to the top-level folder
+        chain = ' '.join(quick_values(m.get('xip.parent_hierarchy'), '')).split()
+        if exclude & (set(chain) | {ref}):
+            continue
+        title = (quick_values(m.get('xip.title'), '') or [''])[0]
+        ancestors = [folder_titles.get(r, r) for r in reversed(chain[1:] if chain[:1] == [ref] else chain)]
+        row = {
+            'assetId': ref, 'entity.entity_type': entity_type,
+            'asset.security_tag': (quick_values(m.get('xip.security_descriptor'), '') or [''])[0],
+            'entity.title': title,
+            'entity.description': (quick_values(m.get('xip.description'), '') or [''])[0],
+            'preservica_path': '/'.join(ancestors + [title or ref]),
+        }
+        for f in QUICK_DC:
+            row[f'dc:{f}'] = quick_values(m.get(f'oai_dc.{f}'), f'dc:{f}')
+        for f in QUICK_ICAEW:
+            row[f'icaew:{f}'] = quick_values(m.get(f'icaew.{f}'), f'icaew:{f}')
+        rows.append(row)
+
+    # One column per value of a repeating field, only for fields that have values
+    counts = {k: max((len(r[k]) for r in rows), default=0)
+              for k in [f'dc:{f}' for f in QUICK_DC] + [f'icaew:{f}' for f in QUICK_ICAEW]}
+    base = ['assetId', 'entity.entity_type', 'asset.security_tag', 'entity.title',
+            'entity.description', 'preservica_path']
+    header = base + [k for k, n in counts.items() for _ in range(n)]
+    with open(args.metadata_csv, 'w', encoding='UTF8', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow(header)
+        for r in rows:
+            out = [r[k] for k in base]
+            for k, n in counts.items():
+                out += r[k] + [''] * (n - len(r[k]))
+            writer.writerow(out)
+
+    print(f"\n{'='*70}")
+    print("QUICK EXPORT COMPLETE")
+    print(f"Output file: {args.metadata_csv}")
+    print(f"Entities written: {len(rows)}")
+    print(f"Total columns: {len(header)}")
+    print(f"{'='*70}\n")
+
+
 def main():
     global error_count
 
     username, password, tenant, server = load_env_variables()
-    client = initialize_client(username, password, tenant, server)
     args = parse_arguments()
+    if args.quick:
+        if args.references_file:
+            logging.error("--references-file is not supported with --quick; use --preservica-folder-ref")
+            exit(1)
+        try:
+            quick_export(args, username, password, tenant, server)
+        except Exception as e:
+            logging.error(f"Quick export failed: {e}")
+            exit(1)
+        return
+    client = initialize_client(username, password, tenant, server)
 
     if args.algorithm == 'ALL':
         csv_header = ['assetId', 'MD5 checksum', 'SHA1 checksum', 'SHA256 checksum',
