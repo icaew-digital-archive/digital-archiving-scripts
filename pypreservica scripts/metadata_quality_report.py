@@ -60,7 +60,6 @@ VALID_ACCESS = {'open', 'public', 'member', 'closed'}
 SIGNED_OFF = re.compile(r'\b(NK|CM|MEP)\b')
 DETAIL_HEADINGS = {'Preservica title and dc:title differ': 'dc:title',
                    'Missing icaew:Access': 'Security tag', 'Stray spaces in title': 'Title as stored'}
-MAX_LISTED = 40  # items per check listed in the email body (all are in the spreadsheet)
 
 # Chart styling (light: email clients show these as images)
 SURFACE, INK, INK2, MUTED, GRID, AXIS = '#fcfcfb', '#0b0b0b', '#52514e', '#898781', '#e1e0d9', '#c3c2b7'
@@ -451,9 +450,12 @@ def build_email(entities, checks, counts, previous, charts, workbook_name):
     errors = sum(1 for g, n, _, _ in checks if g == 'error' and counts[n])
     date = datetime.date.today().strftime('%-d %B %Y')
     subject = f'Preservica metadata report, {date}: {errors} error check(s) with items'
-    cell = 'style="padding:3px 10px;border-bottom:1px solid #e1e0d9;text-align:left;vertical-align:top"'
-    num = 'style="padding:3px 10px;border-bottom:1px solid #e1e0d9;text-align:right;vertical-align:top"'
-    p = ['<div style="font-family:Arial,sans-serif;font-size:14px;color:#0b0b0b;max-width:900px">',
+    # Styles defined once (not on every cell), so a long list of items stays small
+    # enough for mail apps that cut off large emails (Gmail clips at about 100 KB)
+    cell, num = '', 'class="n"'
+    p = ['<style>td,th{padding:3px 10px;border-bottom:1px solid #e1e0d9;text-align:left;vertical-align:top}'
+         '.n{text-align:right}.m{color:#52514e}</style>',
+         '<div style="font-family:Arial,sans-serif;font-size:14px;color:#0b0b0b;max-width:900px">',
          f'<h2 style="margin:0 0 4px">Preservica metadata report</h2>',
          f'<p style="color:#52514e;margin:0 0 16px">{date} · {assets:,} assets and {folders:,} folders checked '
          f'(Admin excluded) · from the search index, so recent edits may take a few minutes to show'
@@ -467,13 +469,13 @@ def build_email(entities, checks, counts, previous, charts, workbook_name):
     titles = {'error': 'Likely errors', 'gap': 'Gaps', 'review': 'For review'}
     for group in ('error', 'gap', 'review'):
         p.append(f'<h3 style="margin:20px 0 6px">{titles[group]}</h3>')
-        p.append(f'<table style="border-collapse:collapse;font-size:13px"><tr><th {cell}>Check</th>'
-                 f'<th {num}>Items</th><th {num}>Change</th><th {cell}>What it means</th></tr>')
+        p.append(f'<table style="border-collapse:collapse;font-size:13px"><tr><th>Check</th>'
+                 f'<th {num}>Items</th><th {num}>Change</th><th>What it means</th></tr>')
         for g, name, desc, items in checks:
             if g == group:
-                p.append(f'<tr><td {cell}>{escape(name)}</td><td {num}><b>{counts[name]:,}</b></td>'
+                p.append(f'<tr><td>{escape(name)}</td><td {num}><b>{counts[name]:,}</b></td>'
                          f'<td {num}>{escape(change_text(name, counts[name], previous).strip("()")) or "-"}</td>'
-                         f'<td {cell} style="color:#52514e">{escape(desc)}</td></tr>')
+                         f'<td class="m">{escape(desc)}</td></tr>')
         p.append('</table>')
         if group == 'error' and 'errors' in chart_keys:
             p.append(img('errors'))
@@ -488,17 +490,15 @@ def build_email(entities, checks, counts, previous, charts, workbook_name):
             continue
         new = set(previous.get('items', {}).get(name, [])) if previous else None
         p.append(f'<p style="margin:14px 0 4px"><b>{escape(name)}</b> ({counts[name]:,})</p>'
-                 f'<table style="border-collapse:collapse;font-size:12px"><tr><th {cell}>Preservica title</th>'
-                 f'<th {cell}>{escape(DETAIL_HEADINGS.get(name, "Detail"))}</th>'
-                 f'<th {cell}>Folder</th><th {cell}>Reference</th></tr>')
-        for e, detail in items[:MAX_LISTED]:
+                 f'<table style="border-collapse:collapse;font-size:12px"><tr><th>Preservica title</th>'
+                 f'<th>{escape(DETAIL_HEADINGS.get(name, "Detail"))}</th>'
+                 f'<th>Folder</th><th>Reference</th></tr>')
+        for e, detail in items:  # every current item, every report, until it is fixed
             flag = ' <span style="color:#d03b3b">NEW</span>' if new is not None and e['ref'] not in new else ''
-            p.append(f'<tr><td {cell}>{escape(e["title"])}{flag}</td><td {cell}>{escape(detail)}</td>'
-                     f'<td {cell} style="color:#52514e">{escape(e["folder"])}</td>'
-                     f'<td {cell}><code>{e["ref"]}</code></td></tr>')
+            p.append(f'<tr><td>{escape(e["title"])}{flag}</td><td>{escape(detail)}</td>'
+                     f'<td class="m">{escape(e["folder"])}</td>'
+                     f'<td><code>{e["ref"]}</code></td></tr>')
         p.append('</table>')
-        if len(items) > MAX_LISTED:
-            p.append(f'<p style="color:#52514e">... and {len(items) - MAX_LISTED:,} more in the spreadsheet.</p>')
     p.append(f'<p style="margin-top:20px">Every item for every check is in the attached spreadsheet, '
              f'{escape(workbook_name)}, one tab per check.</p></div>')
     text = [f'Preservica metadata report, {date}', f'{assets:,} assets and {folders:,} folders checked.', '']

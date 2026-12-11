@@ -224,7 +224,7 @@ python metadata_quality_report.py --exclude-folders 871eb1fb-e562-4c68-95fa-a042
 | Gaps | Assets with Dublin Core but no `dc:title`, `dc:date`, `dc:type`, `dc:description`, `dc:subject` or `dc:creator`; no `icaew:ContentType` (or "No content type") |
 | For review | `icaew:QA` is AI with no reviewer initials; no `icaew:QA` |
 
-**The email** has a QA progress bar; a table of every check's count with the change since the last report; charts (likely errors, missing fields by top-level area, content types, assets by decade, security tags, and a trend once there are two reports); and the likely-error items (up to 40 per check, newly flagged ones marked NEW). The attached spreadsheet has a summary tab and one tab per check listing every item.
+**The email** has a QA progress bar; a table of every check's count with the change since the last report; charts (likely errors, missing fields by top-level area, content types, assets by decade, security tags, and a trend once there are two reports); and every likely-error item still unfixed, every report (newly flagged ones marked NEW). The attached spreadsheet has a summary tab and one tab per check listing every item.
 
 Each run saves its counts to `report_history.csv` and the flagged items to `report_last.json` next to the script, for the changes and the trend.
 
